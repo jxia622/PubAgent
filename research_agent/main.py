@@ -18,8 +18,11 @@ from research_agent.agent.loop import ResearchAgent
 from research_agent.agent.act import RetrievalActor
 from research_agent.agent.observe import Observer
 from research_agent.agent.plan import Planner
+from research_agent.agent.quote_extraction import ParallelLLMQuoteExtractor
+from research_agent.agent.ranking import ParallelLLMArticleRanker
 from research_agent.agent.synthesize import Synthesizer
 from research_agent.agent.verify import Verifier
+from research_agent.agent.workflow import NodeCallable
 from research_agent.cache.store import JsonCacheStore
 from research_agent.models import MAX_PUBLICATION_YEAR, MAX_QUOTE_COUNT, MIN_PUBLICATION_YEAR, SearchSettings
 
@@ -108,18 +111,32 @@ def apply_api_keys(config: APIKeyConfig) -> None:
             os.environ.pop(name, None)
 
 
-def build_agent(*, cache_path: Path | None = DEFAULT_CACHE_PATH, max_iterations: int = 3, api_keys: APIKeyConfig | None = None) -> ResearchAgent:
+def build_agent(
+    *,
+    cache_path: Path | None = DEFAULT_CACHE_PATH,
+    max_iterations: int = 3,
+    api_keys: APIKeyConfig | None = None,
+    node_overrides: dict[str, NodeCallable] | None = None,
+) -> ResearchAgent:
     if api_keys:
         apply_api_keys(api_keys)
     cache = JsonCacheStore(cache_path) if cache_path else JsonCacheStore()
     llm = default_llm_client()
+    relevance_llms = (default_llm_client(), default_llm_client())
+    quality_llms = (default_llm_client(), default_llm_client())
     return ResearchAgent(
         planner=Planner(llm),
         actor=RetrievalActor(cache=cache),
         observer=Observer(llm),
+        ranker=ParallelLLMArticleRanker(
+            relevance_llms=relevance_llms,
+            quality_llms=quality_llms,
+        ),
+        quote_extractor=ParallelLLMQuoteExtractor(llm_factory=default_llm_client),
         synthesizer=Synthesizer(llm),
         verifier=Verifier(llm),
         max_iterations=max_iterations,
+        node_overrides=node_overrides,
     )
 
 
@@ -220,7 +237,7 @@ def format_settings(settings: SearchSettings) -> str:
         "Current settings:\n"
         f"  Year filter: {year_text}\n"
         f"  Text mode: {settings.text_mode}\n"
-        f"  Quotes shown: {settings.quote_count}"
+        f"  Quote extraction K: {settings.quote_count}"
     )
 
 
@@ -563,7 +580,7 @@ def settings_menu(settings: SearchSettings, api_keys: APIKeyConfig) -> tuple[Sea
                 mode = input("Text mode (any, abstract, full-text): ").strip().lower()
                 current = SearchSettings(year_start=current.year_start, year_end=current.year_end, text_mode=mode, quote_count=current.quote_count)
             elif choice == "4":
-                count = prompt_setting_int("Number of quotes: ", field_name="quote_count")
+                count = prompt_setting_int("Top articles for quote extraction: ", field_name="quote_count")
                 current = SearchSettings(year_start=current.year_start, year_end=current.year_end, text_mode=current.text_mode, quote_count=count or current.quote_count)
             elif choice == "5":
                 current = SearchSettings(text_mode=current.text_mode, quote_count=current.quote_count)
@@ -763,7 +780,7 @@ def run_interactive(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PubAgent: grounded literature retrieval, zero fabricated citations")
     parser.add_argument("question", nargs="?", help="Research question to answer")
-    parser.add_argument("--max-iterations", type=int, default=3, help="Plan/act/observe iteration cap")
+    parser.add_argument("--max-iterations", type=int, default=3, help="Feedback-driven replanning iteration cap")
     parser.add_argument("--per-source-limit", type=int, default=12, help="Maximum records per source per iteration")
     parser.add_argument("--cache", default=str(DEFAULT_CACHE_PATH), help="JSON cache path; use 'none' to disable file cache")
     parser.add_argument("--json", action="store_true", help="Print full JSON payload")
@@ -775,7 +792,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--year-start", type=int, help=f"Only include articles from this year or later ({MIN_PUBLICATION_YEAR}-{MAX_PUBLICATION_YEAR})")
     parser.add_argument("--year-end", type=int, help=f"Only include articles from this year or earlier ({MIN_PUBLICATION_YEAR}-{MAX_PUBLICATION_YEAR})")
     parser.add_argument("--text-mode", choices=["any", "abstract", "full-text"], help="Use any text, abstract-only evidence, or full-text-only evidence")
-    parser.add_argument("--quotes", type=int, help=f"Number of ranked quotes to show (1-{MAX_QUOTE_COUNT})")
+    parser.add_argument(
+        "--quotes",
+        type=int,
+        help=f"Top-ranked articles to process for quote extraction (1-{MAX_QUOTE_COUNT})",
+    )
     args = parser.parse_args(argv)
 
     if args.save_last is not None:

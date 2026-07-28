@@ -26,12 +26,16 @@ class PlanResult:
     iteration: int
     queries: list[SearchQuery]
     reasoning: str
+    strategy: str = "initial_search"
+    adaptations: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "iteration": self.iteration,
             "queries": [query.to_dict() for query in self.queries],
             "reasoning": self.reasoning,
+            "strategy": self.strategy,
+            "adaptations": self.adaptations,
         }
 
 
@@ -113,9 +117,37 @@ class ObserveResult:
     conflicts: list[str] = field(default_factory=list)
     suggested_refined_query: str | None = None
     relevant_article_keys: list[str] = field(default_factory=list)
+    failure_modes: list[str] = field(default_factory=list)
+    missing_evidence: list[str] = field(default_factory=list)
+    query_adjustments: list[str] = field(default_factory=list)
+    source_adjustments: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class SearchAttempt:
+    iteration: int
+    plan: PlanResult
+    observation: ObserveResult
+    retrieved_count: int
+    new_unique_count: int
+    cumulative_count: int
+    retrieved_article_titles: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "iteration": self.iteration,
+            "plan": self.plan.to_dict(),
+            "retrieval": {
+                "retrieved_count": self.retrieved_count,
+                "new_unique_count": self.new_unique_count,
+                "cumulative_count": self.cumulative_count,
+                "article_titles": self.retrieved_article_titles,
+            },
+            "observation": self.observation.to_dict(),
+        }
 
 
 @dataclass(frozen=True)
@@ -151,6 +183,13 @@ class EvidenceQuote:
     source_section: str
     relevance_score: float
     reason: str = ""
+    weighted_rank: float | None = None
+    ranking_method: str = ""
+    component_ranks: dict[str, int] = field(default_factory=dict)
+    extraction_method: str = ""
+    sentence_index: int | None = None
+    sentence_count: int | None = None
+    extraction_fallback_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -160,6 +199,13 @@ class EvidenceQuote:
             "source_section": self.source_section,
             "relevance_score": self.relevance_score,
             "reason": self.reason,
+            "weighted_rank": self.weighted_rank,
+            "ranking_method": self.ranking_method,
+            "component_ranks": self.component_ranks,
+            "extraction_method": self.extraction_method,
+            "sentence_index": self.sentence_index,
+            "sentence_count": self.sentence_count,
+            "extraction_fallback_reason": self.extraction_fallback_reason,
             "url": self.article.oa_url or self.article.url,
             "pmid": self.article.pmid,
             "pmcid": self.article.pmcid,

@@ -1,2 +1,1 @@
-"""Plan-act-observe-decide loop components."""
-
+"""Replaceable nodes and compiled graph orchestration for PubAgent."""

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from research_agent.agent.act import RetrievalActor
 from research_agent.agent.loop import ResearchAgent
+from research_agent.agent.nodes import RankNode
 from research_agent.agent.plan import Planner
 from research_agent.agent.synthesize import MAX_QUOTE_WORDS, Synthesizer, select_evidence_quotes, trim_summary
 from research_agent.models import ObserveResult
@@ -28,7 +29,13 @@ from research_agent.main import (
     save_session,
     should_prompt_ai_setup,
 )
-from research_agent.models import MAX_PUBLICATION_YEAR, MAX_QUOTE_COUNT, MIN_PUBLICATION_YEAR, Article, SearchSettings
+from research_agent.models import (
+    MAX_PUBLICATION_YEAR,
+    MAX_QUOTE_COUNT,
+    MIN_PUBLICATION_YEAR,
+    Article,
+    SearchSettings,
+)
 from research_agent.sources.pubmed import build_pubmed_query, parse_pubmed_articles
 
 
@@ -139,6 +146,16 @@ class EmptyPubMed:
         return []
 
 
+class ScriptedLLM:
+    def __init__(self, payloads: list[dict]) -> None:
+        self.payloads = list(payloads)
+        self.calls: list[dict] = []
+
+    def complete_json(self, *, system: str, user: dict) -> dict | None:
+        self.calls.append({"system": system, "user": user})
+        return self.payloads.pop(0) if self.payloads else None
+
+
 class ResearchAgentTests(unittest.TestCase):
     def test_pubmed_query_and_parse_metadata(self) -> None:
         query = build_pubmed_query("What does evidence show about AI protein structure prediction?")
@@ -163,6 +180,121 @@ class ResearchAgentTests(unittest.TestCase):
         self.assertIn("semantic_scholar", plan.queries[0].sources)
         self.assertIn("pubmed", plan.queries[0].sources)
 
+    def test_failed_retrieval_is_diagnosed_and_changes_the_next_plan(self) -> None:
+        repeated_plan = {
+            "strategy": "initial_search",
+            "adaptations": [],
+            "queries": [
+                {
+                    "query": "lunar phases protein folding accuracy",
+                    "sources": ["pubmed"],
+                    "filters": {},
+                    "reasoning": "Search the requested terms.",
+                }
+            ],
+            "reasoning": "Use the same search.",
+        }
+        repeated_plan_with_enrichment = {
+            **repeated_plan,
+            "queries": [
+                {
+                    **repeated_plan["queries"][0],
+                    "sources": ["pubmed", "pmc", "unpaywall"],
+                }
+            ],
+        }
+        llm = ScriptedLLM([repeated_plan, repeated_plan_with_enrichment])
+        actor = RetrievalActor(
+            cache=JsonCacheStore(),
+            pubmed=EmptyPubMed(),
+            pmc=EmptySource(),
+            semantic_scholar=EmptySource(),
+            europe_pmc=EmptySource(),
+            unpaywall=EmptySource(),
+        )
+        result = ResearchAgent(planner=Planner(llm), actor=actor, max_iterations=2).run(
+            "Do lunar phases change protein folding accuracy?",
+            per_source_limit=5,
+        )
+
+        plan_entries = [entry for entry in result.trace if entry.step == "plan"]
+        observe_entries = [entry for entry in result.trace if entry.step == "observe"]
+        self.assertEqual(len(plan_entries), 2)
+        self.assertEqual(plan_entries[1].details["strategy"], "broaden")
+        self.assertNotEqual(
+            plan_entries[0].details["queries"][0]["query"],
+            plan_entries[1].details["queries"][0]["query"],
+        )
+        self.assertIn("no_results", observe_entries[0].details["failure_modes"])
+        self.assertTrue(plan_entries[1].details["adaptations"])
+
+        retry_context = llm.calls[1]["user"]["attempt_history"]
+        self.assertEqual(len(retry_context), 1)
+        self.assertEqual(retry_context[0]["retrieval"]["new_unique_count"], 0)
+        self.assertIn("no_results", retry_context[0]["observation"]["failure_modes"])
+        self.assertEqual(
+            retry_context[0]["plan"]["queries"][0]["query"],
+            "lunar phases protein folding accuracy",
+        )
+
+    def test_research_agent_exposes_compiled_graph_topology(self) -> None:
+        agent = ResearchAgent(max_iterations=2)
+        topology = agent.graph.topology()
+
+        self.assertEqual(topology["entry_point"], "plan")
+        self.assertEqual(
+            topology["nodes"],
+            [
+                "plan",
+                "retrieve",
+                "normalize",
+                "observe",
+                "decide",
+                "rank",
+                "select_evidence",
+                "synthesize",
+                "verify",
+                "finalize",
+            ],
+        )
+        conditional_edges = {
+            (edge["source"], edge["condition"]): edge["target"]
+            for edge in topology["edges"]
+            if edge["condition"] is not None
+        }
+        self.assertEqual(conditional_edges[("decide", "replan")], "plan")
+        self.assertEqual(conditional_edges[("decide", "finish")], "rank")
+
+    def test_graph_node_can_be_replaced_without_changing_workflow(self) -> None:
+        actor = RetrievalActor(
+            cache=JsonCacheStore(),
+            pubmed=FakePubMed(),
+            pmc=EmptySource(),
+            semantic_scholar=FakeSemanticScholar(),
+            europe_pmc=EmptySource(),
+            unpaywall=EmptySource(),
+        )
+        rank_calls: list[int] = []
+        default_rank_node = RankNode()
+
+        def replacement_rank_node(state):
+            rank_calls.append(state.iteration)
+            return default_rank_node(state)
+
+        agent = ResearchAgent(
+            actor=actor,
+            max_iterations=2,
+            node_overrides={"rank": replacement_rank_node},
+        )
+        result = agent.run(
+            "What evidence supports AI for protein structure prediction?",
+            per_source_limit=5,
+        )
+
+        self.assertTrue(result.sufficient)
+        self.assertEqual(rank_calls, [1])
+        self.assertTrue(any(entry.step == "rank" for entry in result.trace))
+
     def test_loop_returns_summary_and_ranked_quotes_when_sufficient(self) -> None:
         actor = RetrievalActor(
             cache=JsonCacheStore(),
@@ -178,6 +310,9 @@ class ResearchAgentTests(unittest.TestCase):
         self.assertIn("rank", result.to_dict()["ranked_evidence"][0])
         self.assertGreaterEqual(len(result.ranked_evidence), 2)
         self.assertTrue(result.verification.passed)
+        rank_entry = next(entry for entry in result.trace if entry.step == "rank")
+        self.assertEqual(rank_entry.status, "fallback")
+        self.assertEqual(rank_entry.details["method"], "deterministic_fallback")
         for item in result.ranked_evidence:
             self.assertLessEqual(len(item.quote.split()), MAX_QUOTE_WORDS + 2)
             self.assertTrue(item.article.url)

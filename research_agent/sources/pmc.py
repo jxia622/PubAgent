@@ -21,11 +21,25 @@ def _plain_text(element: ET.Element | None) -> str:
     return " ".join("".join(element.itertext()).split())
 
 
+def _body_text(element: ET.Element | None) -> str:
+    if element is None:
+        return ""
+    blocks: list[str] = []
+    for child in element.iter():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag not in {"title", "p"}:
+            continue
+        text = _plain_text(child)
+        if text:
+            blocks.append(text)
+    return "\n".join(blocks)
+
+
 def parse_pmc_article(xml_text: str, pmcid: str) -> Article | None:
     root = ET.fromstring(xml_text)
     title = _plain_text(root.find(".//front//article-title")) or f"PMC article {pmcid}"
     abstract = _plain_text(root.find(".//abstract"))
-    body = _plain_text(root.find(".//body"))
+    body = _body_text(root.find(".//body"))
     if not abstract and not body:
         return None
     if len(body) > 7000:
@@ -52,4 +66,3 @@ class PMCClient:
             params={"db": "pmc", "id": numeric, "retmode": "xml", "tool": "research_agent"},
         )
         return parse_pmc_article(xml_text, normalized)
-

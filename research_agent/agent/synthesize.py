@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import replace
+
+import pysbd
 
 from research_agent.agent.llm import LLMClient, NoopLLMClient
 from research_agent.models import Article, EvidenceQuote, ObserveResult
@@ -54,9 +57,10 @@ def _tokens(text: str) -> set[str]:
 
 
 def _sentences(text: str) -> list[str]:
-    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
     text = " ".join(text.split())
-    return [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    segmenter = pysbd.Segmenter(language="en", clean=False)
+    return [" ".join(part.split()) for part in segmenter.segment(text) if part.strip()]
 
 
 def _short_quote(sentence: str, question_terms: set[str]) -> str:
@@ -111,7 +115,14 @@ def _candidate_passages(article: Article, *, text_mode: str = "any") -> list[tup
     return candidates
 
 
-def select_evidence_quotes(question: str, articles: list[Article], *, max_quotes: int = 6, text_mode: str = "any") -> list[EvidenceQuote]:
+def select_evidence_quotes(
+    question: str,
+    articles: list[Article],
+    *,
+    max_quotes: int = 6,
+    text_mode: str = "any",
+    preserve_article_order: bool = False,
+) -> list[EvidenceQuote]:
     question_terms = _tokens(question)
     scored: list[tuple[float, EvidenceQuote]] = []
     seen_articles: set[str] = set()
@@ -155,7 +166,8 @@ def select_evidence_quotes(question: str, articles: list[Article], *, max_quotes
         )
 
     ranked: list[EvidenceQuote] = []
-    for _, evidence in sorted(scored, key=lambda item: item[0], reverse=True):
+    ordered_evidence = scored if preserve_article_order else sorted(scored, key=lambda item: item[0], reverse=True)
+    for _, evidence in ordered_evidence:
         if evidence.article.key in seen_articles:
             continue
         seen_articles.add(evidence.article.key)
