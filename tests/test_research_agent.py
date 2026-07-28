@@ -310,6 +310,9 @@ class ResearchAgentTests(unittest.TestCase):
         self.assertIn("rank", result.to_dict()["ranked_evidence"][0])
         self.assertGreaterEqual(len(result.ranked_evidence), 2)
         self.assertTrue(result.verification.passed)
+        rank_entry = next(entry for entry in result.trace if entry.step == "rank")
+        self.assertEqual(rank_entry.status, "fallback")
+        self.assertEqual(rank_entry.details["method"], "deterministic_fallback")
         for item in result.ranked_evidence:
             self.assertLessEqual(len(item.quote.split()), MAX_QUOTE_WORDS + 2)
             self.assertTrue(item.article.url)

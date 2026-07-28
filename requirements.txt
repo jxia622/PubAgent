@@ -1,2 +1,3 @@
-# No required third-party packages.
+pysbd>=0.3.4,<0.4
+
 # Optional OpenAI/Anthropic calls are made through standard-library HTTPS.

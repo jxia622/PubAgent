@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from research_agent.agent.act import RetrievalActor
+from research_agent.agent.llm import default_llm_client
 from research_agent.agent.nodes import (
     ResearchState,
     apply_settings_to_plan,
@@ -12,6 +13,8 @@ from research_agent.agent.nodes import (
 )
 from research_agent.agent.observe import Observer
 from research_agent.agent.plan import Planner
+from research_agent.agent.quote_extraction import ParallelLLMQuoteExtractor, QuoteExtractor
+from research_agent.agent.ranking import ArticleRanker, ParallelLLMArticleRanker
 from research_agent.agent.synthesize import Synthesizer
 from research_agent.agent.verify import Verifier
 from research_agent.agent.workflow import NodeCallable, build_research_graph
@@ -27,6 +30,8 @@ class ResearchAgent:
         planner: Planner | None = None,
         actor: RetrievalActor | None = None,
         observer: Observer | None = None,
+        ranker: ArticleRanker | None = None,
+        quote_extractor: QuoteExtractor | None = None,
         synthesizer: Synthesizer | None = None,
         verifier: Verifier | None = None,
         max_iterations: int = 3,
@@ -37,6 +42,10 @@ class ResearchAgent:
         self.planner = planner or Planner()
         self.actor = actor or RetrievalActor()
         self.observer = observer or Observer()
+        self.ranker = ranker or ParallelLLMArticleRanker.from_client(self.planner.llm)
+        self.quote_extractor = quote_extractor or ParallelLLMQuoteExtractor(
+            llm_factory=default_llm_client
+        )
         self.synthesizer = synthesizer or Synthesizer()
         self.verifier = verifier or Verifier()
         self.max_iterations = max_iterations
@@ -44,6 +53,8 @@ class ResearchAgent:
             planner=self.planner,
             actor=self.actor,
             observer=self.observer,
+            ranker=self.ranker,
+            quote_extractor=self.quote_extractor,
             synthesizer=self.synthesizer,
             verifier=self.verifier,
             node_overrides=node_overrides,

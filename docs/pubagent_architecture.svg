@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
   <title id="title">PubAgent system architecture diagram</title>
-  <desc id="desc">Dark theme architecture diagram showing PubAgent as a feedback-driven literature retrieval loop with adaptive planning, deterministic retrieval tools, structured diagnosis, grounded synthesis, and provenance output.</desc>
+  <desc id="desc">Dark theme architecture diagram showing PubAgent as a feedback-driven literature retrieval loop with adaptive planning, deterministic retrieval tools, parallel LLM ranking, parallel per-article LLM quote selection, structured diagnosis, grounded synthesis, and provenance output.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#080c18"/>
@@ -71,7 +71,7 @@
 
   <rect x="760" y="313" width="288" height="50" rx="12" fill="#12394b" stroke="#38bdf8" stroke-width="1.1"/>
   <text x="784" y="337" class="box-title" font-size="16">Local Processing</text>
-  <text x="784" y="354" class="small">cache, deduplicate, and filter</text>
+  <text x="784" y="354" class="small">strip references, cache, deduplicate, filter</text>
 
   <path d="M 254 219 C 283 219, 292 219, 325 219" class="edge"/>
   <text x="280" y="205" class="label">question</text>
@@ -93,8 +93,8 @@
 
   <rect x="669" y="488" width="286" height="118" rx="22" fill="#123826" stroke="#34d399" stroke-width="2.1" filter="url(#softShadow)"/>
   <text x="812" y="532" text-anchor="middle" class="box-title">Grounded Answer Pipeline</text>
-  <text x="812" y="557" text-anchor="middle" class="box-note">rank, quote, synthesize, verify</text>
-  <text x="812" y="581" text-anchor="middle" class="small">LLM optional; exact quotes deterministic</text>
+  <text x="812" y="557" text-anchor="middle" class="box-note">4-way rank + K-way quote selection</text>
+  <text x="812" y="581" text-anchor="middle" class="small">PySBD indexes, LLM selects, code copies quote</text>
 
   <path d="M 548 463 C 599 467, 629 492, 669 532" class="edge-green"/>
   <text x="594" y="477" class="label">enough evidence</text>
@@ -109,7 +109,7 @@
   <circle cx="111" cy="638" r="7" fill="#c084fc"/>
   <text x="130" y="643" class="small">Planner retries receive the complete failed-attempt record.</text>
   <circle cx="111" cy="664" r="7" fill="#38bdf8"/>
-  <text x="130" y="669" class="small">Retrieval, retry control, ranking, and extraction are deterministic.</text>
+  <text x="130" y="669" class="small">Retrieval, rank aggregation, retry control, and quote validation are deterministic.</text>
   <circle cx="111" cy="690" r="7" fill="#34d399"/>
   <text x="130" y="695" class="small">A guard rejects unchanged plans after failed retrieval.</text>
 </svg>

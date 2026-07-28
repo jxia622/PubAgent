@@ -29,7 +29,7 @@ START -> PLAN -> RETRIEVE -> NORMALIZE -> OBSERVE -> DECIDE
 END <- FINALIZE <- VERIFY <- SYNTHESIZE <- SELECT EVIDENCE <- RANK
 ```
 
-Planning and diagnosis can use an optional LLM, with deterministic adaptive fallbacks when no model is configured. API retrieval, caching, filtering, deduplication, retry control, article ranking, quote extraction, and the non-repeat guard are deterministic. Summary synthesis and semantic verification can also use the configured LLM, but remain constrained to retrieved evidence and have deterministic fallbacks.
+Planning and diagnosis can use an optional LLM, with deterministic adaptive fallbacks when no model is configured. API retrieval, reference-list removal, caching, filtering, deduplication, retry control, PySBD sentence indexing, weighted rank aggregation, and the non-repeat guard are deterministic. Article ranking uses the parallel LLM ensemble described below. Quote selection uses one parallel LLM call per top-K article. Ranking and quote selection both retain deterministic fallbacks. Summary synthesis and semantic verification can also use the configured LLM, but remain constrained to retrieved evidence and have deterministic fallbacks.
 
 The workflow is implemented as a compiled typed state graph, not as a sequential loop inside `ResearchAgent.run()`. Every node receives and returns `ResearchState`. The graph validates its topology during construction, routes `decide -> plan` when more evidence is needed, and has a maximum execution-step guard for cyclic workflows.
 
@@ -39,11 +39,11 @@ Current node contracts:
 | --- | --- |
 | `plan` | `plan`, incremented `iteration` |
 | `retrieve` | `new_articles`, raw retrieval count |
-| `normalize` | filtered/deduplicated `articles`, cumulative retrieval statistics |
+| `normalize` | reference-trimmed, filtered, deduplicated `articles` and retrieval statistics |
 | `observe` | `observation`, appended `attempts` history |
 | `decide` | `decision` route: `replan` or `finish` |
-| `rank` | `ranked_articles`, `synthesis_articles` |
-| `select_evidence` | `evidence_quotes` |
+| `rank` | `ranking_result`, `ranked_articles`, `synthesis_articles` |
+| `select_evidence` | `quote_extraction_result`, `evidence_quotes` |
 | `synthesize` | `summary` |
 | `verify` | `verification` |
 | `finalize` | final `answer` |
@@ -58,7 +58,43 @@ agent = ResearchAgent(
 )
 ```
 
-The replacement must accept a `ResearchState` and return the updated state. This is the extension point for replacing deterministic ranking, evidence selection, or other stages with model-backed implementations later.
+The replacement must accept a `ResearchState` and return the updated state. This remains the extension point for changing ranking, evidence selection, or other stages without changing graph routing.
+
+## Parallel LLM Ranking
+
+The production `rank` node runs four independent ranking calls concurrently:
+
+- two relevance rankings
+- two evidence-quality rankings
+
+Each call receives the same articles in an independently shuffled order to reduce preference for documents appearing earlier in the context. Each model must return every article ID exactly once. The final weighted rank is calculated deterministically:
+
+```text
+weighted rank =
+    0.35 * relevance rank 1
+  + 0.35 * relevance rank 2
+  + 0.15 * quality rank 1
+  + 0.15 * quality rank 2
+```
+
+Lower weighted rank is better. Relevance therefore contributes 70% and evidence quality contributes 30%. Quote extraction preserves this article order, and JSON evidence records include the weighted rank, component ranks, and ranking method.
+
+The ensemble is deliberately all-or-nothing: if any of the four calls is unavailable, malformed, incomplete, or duplicates an article ID, the node uses the original deterministic lexical/quality/citation/recency ranking for the complete result set.
+
+## Parallel LLM Quote Extraction
+
+The user’s quote count is the extraction `K`. The `select_evidence` node takes only the first `K` articles from the ranked result and processes them concurrently:
+
+1. During normalization, deterministic code scans full text from bottom to top for reference-section headings and removes that heading and everything after it.
+2. PySBD splits each trimmed article into sentences.
+3. The node assigns stable, 1-based indexes to those sentences.
+4. A fresh LLM client receives the question and indexed sentences for exactly one article.
+5. The LLM returns one `sentence_index`, not generated quotation text.
+6. Deterministic code validates the index and copies the selected sentence from the local article text.
+
+All top-K article calls run in parallel. Results are restored to ranked article order after the calls complete. If one call is unavailable or returns an invalid index, only that article uses the deterministic lexical sentence selector; successful LLM selections for the other articles remain intact.
+
+Reference detection recognizes common headings such as `References`, `Reference List`, `Bibliography`, `Works Cited`, and `Literature Cited`. The graph trace records how many sections and characters were removed. For `any` text mode, extraction uses full text when available, then falls back to the abstract, TLDR, or title. JSON evidence records include the extraction method, selected sentence index, sentence count, and any per-article fallback reason. Returned quote windows remain limited to 25 words.
 
 The key idea is grounding. PubAgent does not answer from memory or from a private vector database. It returns a provenance trace with ranked quotes, source metadata, and verification status so users can see where each piece of evidence came from.
 
@@ -163,7 +199,7 @@ Settings available:
 - year range, such as `2009-2011`
 - after-year filter, such as `2018 or later`
 - text mode: `any`, `abstract`, or `full-text`
-- number of ranked quotes to show
+- number of top-ranked articles (`K`) to process for quote extraction
 
 Year settings are validated against a practical publication range of 1800 through the next calendar year. Quote count is limited to 1-20 so terminal output stays readable.
 
@@ -214,7 +250,7 @@ export SEMANTIC_SCHOLAR_API_KEY="optional_semantic_scholar_key"
 export UNPAYWALL_EMAIL="you@example.com"
 ```
 
-Optional LLM planner/observer/synthesizer/verifier:
+Optional LLM planner/observer/ranker/quote-selector/synthesizer/verifier:
 
 ```bash
 export OPENAI_API_KEY="optional_openai_key"

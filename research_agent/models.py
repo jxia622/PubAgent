@@ -183,6 +183,13 @@ class EvidenceQuote:
     source_section: str
     relevance_score: float
     reason: str = ""
+    weighted_rank: float | None = None
+    ranking_method: str = ""
+    component_ranks: dict[str, int] = field(default_factory=dict)
+    extraction_method: str = ""
+    sentence_index: int | None = None
+    sentence_count: int | None = None
+    extraction_fallback_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -192,6 +199,13 @@ class EvidenceQuote:
             "source_section": self.source_section,
             "relevance_score": self.relevance_score,
             "reason": self.reason,
+            "weighted_rank": self.weighted_rank,
+            "ranking_method": self.ranking_method,
+            "component_ranks": self.component_ranks,
+            "extraction_method": self.extraction_method,
+            "sentence_index": self.sentence_index,
+            "sentence_count": self.sentence_count,
+            "extraction_fallback_reason": self.extraction_fallback_reason,
             "url": self.article.oa_url or self.article.url,
             "pmid": self.article.pmid,
             "pmcid": self.article.pmcid,

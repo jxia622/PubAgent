@@ -3,9 +3,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from research_agent.agent.act import RetrievalActor
+from research_agent.agent.llm import NoopLLMClient
 from research_agent.agent.observe import Observer
 from research_agent.agent.plan import Planner
-from research_agent.agent.synthesize import Synthesizer, select_evidence_quotes
+from research_agent.agent.quote_extraction import (
+    ParallelLLMQuoteExtractor,
+    QuoteExtractionResult,
+    QuoteExtractor,
+)
+from research_agent.agent.ranking import (
+    ArticleRanker,
+    DeterministicArticleRanker,
+    RankingResult,
+    rank_articles,
+)
+from research_agent.agent.synthesize import Synthesizer
+from research_agent.agent.text_cleanup import trim_reference_section
 from research_agent.agent.verify import Verifier
 from research_agent.models import (
     Article,
@@ -36,8 +49,10 @@ class ResearchState:
     attempts: list[SearchAttempt] = field(default_factory=list)
     observation: ObserveResult | None = None
     decision: str = ""
+    ranking_result: RankingResult | None = None
     ranked_articles: list[Article] = field(default_factory=list)
     synthesis_articles: list[Article] = field(default_factory=list)
+    quote_extraction_result: QuoteExtractionResult | None = None
     evidence_quotes: list[EvidenceQuote] = field(default_factory=list)
     summary: str = ""
     verification: VerifyResult | None = None
@@ -87,29 +102,6 @@ def filter_articles(articles: list[Article], settings: SearchSettings) -> list[A
             continue
         filtered.append(article)
     return filtered
-
-
-def rank_articles(question: str, articles: list[Article]) -> list[Article]:
-    terms = {
-        term.strip(".,:;!?()[]{}").lower()
-        for term in question.replace("/", " ").split()
-        if len(term) > 2
-    }
-
-    def score(article: Article) -> tuple[int, int, int]:
-        text = article.evidence_text().lower()
-        overlap = sum(1 for term in terms if term in text)
-        quality = sum(
-            1
-            for kind in article.publication_types
-            if "review" in kind.lower() or "trial" in kind.lower() or "guideline" in kind.lower()
-        )
-        citations = article.citation_count or 0
-        full_text = 1 if article.full_text else 0
-        recency = int(article.year) if article.year and article.year.isdigit() else 0
-        return (overlap + quality + full_text, citations, recency)
-
-    return sorted(articles, key=score, reverse=True)
 
 
 def evidence_quality_note(observation: ObserveResult) -> str:
@@ -171,6 +163,18 @@ class RetrieveNode:
 
 class NormalizeNode:
     def __call__(self, state: ResearchState) -> ResearchState:
+        trimmed_article_count = 0
+        removed_reference_characters = 0
+        normalized_new_articles: list[Article] = []
+        for article in state.new_articles:
+            trim_result = trim_reference_section(article.full_text or "")
+            if trim_result.removed:
+                trimmed_article_count += 1
+                removed_reference_characters += trim_result.removed_character_count
+                article = replace(article, full_text=trim_result.text)
+            normalized_new_articles.append(article)
+        state.new_articles = normalized_new_articles
+
         state.articles = dedupe_articles([*state.articles, *state.new_articles])
         state.articles = filter_articles(state.articles, state.settings)
         state.retrieval_stats.update(
@@ -179,6 +183,8 @@ class NormalizeNode:
                     {article.key for article in state.articles} - state.previous_article_keys
                 ),
                 "cumulative_count": len(state.articles),
+                "reference_sections_removed": trimmed_article_count,
+                "reference_characters_removed": removed_reference_characters,
             }
         )
         state.trace.append(
@@ -269,17 +275,17 @@ def route_after_decision(state: ResearchState) -> str:
 
 
 class RankNode:
+    def __init__(self, ranker: ArticleRanker | None = None) -> None:
+        self.ranker = ranker or DeterministicArticleRanker()
+
     def __call__(self, state: ResearchState) -> ResearchState:
         if state.observation is None:
             raise RuntimeError("RankNode requires an observation.")
-        state.ranked_articles = rank_articles(state.question, state.articles)
-        if state.observation.relevant_article_keys:
-            relevant_keys = set(state.observation.relevant_article_keys)
-            state.ranked_articles = [
-                article for article in state.ranked_articles if article.key in relevant_keys
-            ] + [
-                article for article in state.ranked_articles if article.key not in relevant_keys
-            ]
+        state.ranking_result = self.ranker.rank(
+            question=state.question,
+            articles=state.articles,
+        )
+        state.ranked_articles = state.ranking_result.articles
         if state.observation.sufficient:
             state.synthesis_articles = state.ranked_articles
         else:
@@ -291,10 +297,13 @@ class RankNode:
             LoopTraceEntry(
                 step="rank",
                 iteration=state.iteration,
-                status="ok",
+                status="fallback"
+                if state.ranking_result.method == "deterministic_fallback"
+                else "ok",
                 details={
                     "ranked_count": len(state.ranked_articles),
                     "synthesis_count": len(state.synthesis_articles),
+                    **state.ranking_result.trace_details(),
                 },
             )
         )
@@ -302,19 +311,47 @@ class RankNode:
 
 
 class SelectEvidenceNode:
+    def __init__(self, extractor: QuoteExtractor | None = None) -> None:
+        self.extractor = extractor or ParallelLLMQuoteExtractor(
+            llm_factory=NoopLLMClient
+        )
+
     def __call__(self, state: ResearchState) -> ResearchState:
-        state.evidence_quotes = select_evidence_quotes(
-            state.question,
-            state.synthesis_articles,
+        state.quote_extraction_result = self.extractor.extract(
+            question=state.question,
+            articles=state.synthesis_articles,
             max_quotes=state.settings.quote_count,
             text_mode=state.settings.text_mode,
         )
+        state.evidence_quotes = state.quote_extraction_result.quotes
+        if state.ranking_result is not None:
+            state.evidence_quotes = [
+                replace(
+                    evidence,
+                    weighted_rank=state.ranking_result.weighted_ranks.get(evidence.article.key),
+                    ranking_method=state.ranking_result.method,
+                    component_ranks={
+                        label: ranks[evidence.article.key]
+                        for label, ranks in state.ranking_result.component_ranks.items()
+                        if evidence.article.key in ranks
+                    },
+                )
+                for evidence in state.evidence_quotes
+            ]
         state.trace.append(
             LoopTraceEntry(
                 step="select_evidence",
                 iteration=state.iteration,
-                status="ok",
-                details={"quote_count": len(state.evidence_quotes)},
+                status=(
+                    "fallback"
+                    if state.quote_extraction_result.fallback_reasons
+                    else "ok"
+                ),
+                details={
+                    "requested_article_count": state.settings.quote_count,
+                    "quote_count": len(state.evidence_quotes),
+                    **state.quote_extraction_result.trace_details(),
+                },
             )
         )
         return state

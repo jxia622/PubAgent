@@ -19,6 +19,8 @@ from research_agent.agent.nodes import (
 )
 from research_agent.agent.observe import Observer
 from research_agent.agent.plan import Planner
+from research_agent.agent.quote_extraction import QuoteExtractor
+from research_agent.agent.ranking import ArticleRanker
 from research_agent.agent.synthesize import Synthesizer
 from research_agent.agent.verify import Verifier
 from research_agent.graph import END, CompiledGraph, StateGraph
@@ -47,6 +49,8 @@ def build_research_graph(
     observer: Observer,
     synthesizer: Synthesizer,
     verifier: Verifier,
+    quote_extractor: QuoteExtractor | None = None,
+    ranker: ArticleRanker | None = None,
     node_overrides: dict[str, NodeCallable] | None = None,
 ) -> CompiledGraph[ResearchState]:
     nodes: dict[str, NodeCallable] = {
@@ -55,8 +59,8 @@ def build_research_graph(
         "normalize": NormalizeNode(),
         "observe": ObserveNode(observer),
         "decide": DecideNode(),
-        "rank": RankNode(),
-        "select_evidence": SelectEvidenceNode(),
+        "rank": RankNode(ranker),
+        "select_evidence": SelectEvidenceNode(quote_extractor),
         "synthesize": SynthesizeNode(synthesizer),
         "verify": VerifyNode(verifier),
         "finalize": FinalizeNode(),

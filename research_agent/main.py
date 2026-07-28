@@ -18,6 +18,8 @@ from research_agent.agent.loop import ResearchAgent
 from research_agent.agent.act import RetrievalActor
 from research_agent.agent.observe import Observer
 from research_agent.agent.plan import Planner
+from research_agent.agent.quote_extraction import ParallelLLMQuoteExtractor
+from research_agent.agent.ranking import ParallelLLMArticleRanker
 from research_agent.agent.synthesize import Synthesizer
 from research_agent.agent.verify import Verifier
 from research_agent.agent.workflow import NodeCallable
@@ -120,10 +122,17 @@ def build_agent(
         apply_api_keys(api_keys)
     cache = JsonCacheStore(cache_path) if cache_path else JsonCacheStore()
     llm = default_llm_client()
+    relevance_llms = (default_llm_client(), default_llm_client())
+    quality_llms = (default_llm_client(), default_llm_client())
     return ResearchAgent(
         planner=Planner(llm),
         actor=RetrievalActor(cache=cache),
         observer=Observer(llm),
+        ranker=ParallelLLMArticleRanker(
+            relevance_llms=relevance_llms,
+            quality_llms=quality_llms,
+        ),
+        quote_extractor=ParallelLLMQuoteExtractor(llm_factory=default_llm_client),
         synthesizer=Synthesizer(llm),
         verifier=Verifier(llm),
         max_iterations=max_iterations,
@@ -228,7 +237,7 @@ def format_settings(settings: SearchSettings) -> str:
         "Current settings:\n"
         f"  Year filter: {year_text}\n"
         f"  Text mode: {settings.text_mode}\n"
-        f"  Quotes shown: {settings.quote_count}"
+        f"  Quote extraction K: {settings.quote_count}"
     )
 
 
@@ -571,7 +580,7 @@ def settings_menu(settings: SearchSettings, api_keys: APIKeyConfig) -> tuple[Sea
                 mode = input("Text mode (any, abstract, full-text): ").strip().lower()
                 current = SearchSettings(year_start=current.year_start, year_end=current.year_end, text_mode=mode, quote_count=current.quote_count)
             elif choice == "4":
-                count = prompt_setting_int("Number of quotes: ", field_name="quote_count")
+                count = prompt_setting_int("Top articles for quote extraction: ", field_name="quote_count")
                 current = SearchSettings(year_start=current.year_start, year_end=current.year_end, text_mode=current.text_mode, quote_count=count or current.quote_count)
             elif choice == "5":
                 current = SearchSettings(text_mode=current.text_mode, quote_count=current.quote_count)
@@ -783,7 +792,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--year-start", type=int, help=f"Only include articles from this year or later ({MIN_PUBLICATION_YEAR}-{MAX_PUBLICATION_YEAR})")
     parser.add_argument("--year-end", type=int, help=f"Only include articles from this year or earlier ({MIN_PUBLICATION_YEAR}-{MAX_PUBLICATION_YEAR})")
     parser.add_argument("--text-mode", choices=["any", "abstract", "full-text"], help="Use any text, abstract-only evidence, or full-text-only evidence")
-    parser.add_argument("--quotes", type=int, help=f"Number of ranked quotes to show (1-{MAX_QUOTE_COUNT})")
+    parser.add_argument(
+        "--quotes",
+        type=int,
+        help=f"Top-ranked articles to process for quote extraction (1-{MAX_QUOTE_COUNT})",
+    )
     args = parser.parse_args(argv)
 
     if args.save_last is not None:
