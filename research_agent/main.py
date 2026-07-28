@@ -20,6 +20,7 @@ from research_agent.agent.observe import Observer
 from research_agent.agent.plan import Planner
 from research_agent.agent.synthesize import Synthesizer
 from research_agent.agent.verify import Verifier
+from research_agent.agent.workflow import NodeCallable
 from research_agent.cache.store import JsonCacheStore
 from research_agent.models import MAX_PUBLICATION_YEAR, MAX_QUOTE_COUNT, MIN_PUBLICATION_YEAR, SearchSettings
 
@@ -108,7 +109,13 @@ def apply_api_keys(config: APIKeyConfig) -> None:
             os.environ.pop(name, None)
 
 
-def build_agent(*, cache_path: Path | None = DEFAULT_CACHE_PATH, max_iterations: int = 3, api_keys: APIKeyConfig | None = None) -> ResearchAgent:
+def build_agent(
+    *,
+    cache_path: Path | None = DEFAULT_CACHE_PATH,
+    max_iterations: int = 3,
+    api_keys: APIKeyConfig | None = None,
+    node_overrides: dict[str, NodeCallable] | None = None,
+) -> ResearchAgent:
     if api_keys:
         apply_api_keys(api_keys)
     cache = JsonCacheStore(cache_path) if cache_path else JsonCacheStore()
@@ -120,6 +127,7 @@ def build_agent(*, cache_path: Path | None = DEFAULT_CACHE_PATH, max_iterations:
         synthesizer=Synthesizer(llm),
         verifier=Verifier(llm),
         max_iterations=max_iterations,
+        node_overrides=node_overrides,
     )
 
 
@@ -763,7 +771,7 @@ def run_interactive(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PubAgent: grounded literature retrieval, zero fabricated citations")
     parser.add_argument("question", nargs="?", help="Research question to answer")
-    parser.add_argument("--max-iterations", type=int, default=3, help="Plan/act/observe iteration cap")
+    parser.add_argument("--max-iterations", type=int, default=3, help="Feedback-driven replanning iteration cap")
     parser.add_argument("--per-source-limit", type=int, default=12, help="Maximum records per source per iteration")
     parser.add_argument("--cache", default=str(DEFAULT_CACHE_PATH), help="JSON cache path; use 'none' to disable file cache")
     parser.add_argument("--json", action="store_true", help="Print full JSON payload")

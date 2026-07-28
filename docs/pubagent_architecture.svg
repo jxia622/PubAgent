@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
   <title id="title">PubAgent system architecture diagram</title>
-  <desc id="desc">Dark theme architecture diagram showing PubAgent as an agentic literature retrieval loop with an LLM orchestrator, deterministic tool-calling layer, separate exact-match verification, iterative refinement, and provenance output.</desc>
+  <desc id="desc">Dark theme architecture diagram showing PubAgent as a feedback-driven literature retrieval loop with adaptive planning, deterministic retrieval tools, structured diagnosis, grounded synthesis, and provenance output.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#080c18"/>
@@ -46,32 +46,32 @@
   <rect x="28" y="28" width="1144" height="704" rx="26" fill="none" stroke="#263756" stroke-width="1.2"/>
 
   <text x="64" y="76" class="title">PubAgent System Architecture</text>
-  <text x="64" y="104" class="subtitle">Agentic PubMed literature retrieval with one LLM reasoning boundary and deterministic grounding.</text>
+  <text x="64" y="104" class="subtitle">Feedback-driven scholarly retrieval with attempt history, adaptive replanning, and deterministic grounding.</text>
 
   <rect x="64" y="163" width="190" height="112" rx="18" fill="#162033" stroke="#526179" stroke-width="1.4" filter="url(#softShadow)"/>
   <text x="159" y="207" text-anchor="middle" class="box-title">User Query</text>
   <text x="159" y="231" text-anchor="middle" class="box-note">CLI input</text>
 
   <rect x="325" y="145" width="268" height="150" rx="22" fill="#3b1f62" stroke="#c084fc" stroke-width="2.1" filter="url(#softShadow)"/>
-  <text x="459" y="188" text-anchor="middle" class="box-title">Orchestrator</text>
-  <text x="459" y="214" text-anchor="middle" class="box-note">LLM boundary</text>
-  <text x="459" y="238" text-anchor="middle" class="small">single model call</text>
-  <text x="459" y="262" text-anchor="middle" class="small">plans search, judges sufficiency</text>
+  <text x="459" y="188" text-anchor="middle" class="box-title">Adaptive Planner</text>
+  <text x="459" y="214" text-anchor="middle" class="box-note">optional LLM + fallback</text>
+  <text x="459" y="238" text-anchor="middle" class="small">reads prior plans and outcomes</text>
+  <text x="459" y="262" text-anchor="middle" class="small">changes query, source, or objective</text>
 
   <rect x="728" y="124" width="352" height="254" rx="24" fill="#0f2f3d" stroke="#38bdf8" stroke-width="1.7" filter="url(#softShadow)"/>
   <text x="760" y="157" class="section">DETERMINISTIC TOOLS</text>
 
   <rect x="760" y="181" width="288" height="50" rx="12" fill="#12394b" stroke="#38bdf8" stroke-width="1.1"/>
-  <text x="784" y="205" class="box-title" font-size="16">PubMed Search Tool</text>
-  <text x="784" y="222" class="small">RAG retrieval via E-utilities</text>
+  <text x="784" y="205" class="box-title" font-size="16">Scholarly Search APIs</text>
+  <text x="784" y="222" class="small">PubMed, Semantic Scholar, Europe PMC</text>
 
   <rect x="760" y="247" width="288" height="50" rx="12" fill="#12394b" stroke="#38bdf8" stroke-width="1.1"/>
-  <text x="784" y="271" class="box-title" font-size="16">Source Fetch Tool</text>
-  <text x="784" y="288" class="small">abstract and full-text fetch</text>
+  <text x="784" y="271" class="box-title" font-size="16">Source Enrichment</text>
+  <text x="784" y="288" class="small">PMC full text and Unpaywall links</text>
 
   <rect x="760" y="313" width="288" height="50" rx="12" fill="#12394b" stroke="#38bdf8" stroke-width="1.1"/>
-  <text x="784" y="337" class="box-title" font-size="16">Quote Extract Tool</text>
-  <text x="784" y="354" class="small">deterministic quote selection</text>
+  <text x="784" y="337" class="box-title" font-size="16">Local Processing</text>
+  <text x="784" y="354" class="small">cache, deduplicate, and filter</text>
 
   <path d="M 254 219 C 283 219, 292 219, 325 219" class="edge"/>
   <text x="280" y="205" class="label">question</text>
@@ -79,25 +79,22 @@
   <path d="M 593 205 C 647 180, 677 167, 728 164" class="edge-blue"/>
   <text x="634" y="164" class="label">tool calls</text>
 
-  <path d="M 728 315 C 673 330, 641 324, 593 286" class="edge-blue"/>
-  <text x="626" y="346" class="label">retrieved evidence</text>
+  <path d="M 728 315 C 650 350, 594 414, 548 451" class="edge-blue"/>
+  <text x="612" y="380" class="label">articles + retrieval counts</text>
 
   <polygon points="459,405 548,463 459,521 370,463" fill="#1d2b42" stroke="#92a4c8" stroke-width="1.6" filter="url(#softShadow)"/>
-  <text x="459" y="455" text-anchor="middle" class="box-title" font-size="16">Evidence</text>
-  <text x="459" y="475" text-anchor="middle" class="box-title" font-size="16">Sufficiency Gate</text>
-  <text x="459" y="496" text-anchor="middle" class="small">agentic decision point</text>
-
-  <path d="M 459 295 C 459 333, 459 362, 459 405" class="edge"/>
-  <text x="478" y="353" class="label">judge</text>
+  <text x="459" y="455" text-anchor="middle" class="box-title" font-size="16">Retrieval</text>
+  <text x="459" y="475" text-anchor="middle" class="box-title" font-size="16">Diagnoser</text>
+  <text x="459" y="496" text-anchor="middle" class="small">failure modes + missing evidence</text>
 
   <path d="M 370 463 C 282 459, 246 384, 305 315 C 323 294, 344 282, 371 272" class="edge-amber"/>
-  <text x="219" y="403" class="label">insufficient evidence</text>
-  <text x="239" y="424" class="small">refine search plan</text>
+  <text x="191" y="403" class="label">structured failure feedback</text>
+  <text x="212" y="424" class="small">attempt history + corrections</text>
 
   <rect x="669" y="488" width="286" height="118" rx="22" fill="#123826" stroke="#34d399" stroke-width="2.1" filter="url(#softShadow)"/>
-  <text x="812" y="532" text-anchor="middle" class="box-title">Exact Quote Check</text>
-  <text x="812" y="557" text-anchor="middle" class="box-note">deterministic grounding</text>
-  <text x="812" y="581" text-anchor="middle" class="small">verbatim source-text match</text>
+  <text x="812" y="532" text-anchor="middle" class="box-title">Grounded Answer Pipeline</text>
+  <text x="812" y="557" text-anchor="middle" class="box-note">rank, quote, synthesize, verify</text>
+  <text x="812" y="581" text-anchor="middle" class="small">LLM optional; exact quotes deterministic</text>
 
   <path d="M 548 463 C 599 467, 629 492, 669 532" class="edge-green"/>
   <text x="594" y="477" class="label">enough evidence</text>
@@ -108,11 +105,11 @@
 
   <path d="M 812 606 C 812 623, 812 631, 812 647" class="edge-green"/>
 
-  <rect x="81" y="612" width="424" height="70" rx="18" fill="#101827" stroke="#334155" stroke-width="1.2"/>
+  <rect x="81" y="612" width="424" height="96" rx="18" fill="#101827" stroke="#334155" stroke-width="1.2"/>
   <circle cx="111" cy="638" r="7" fill="#c084fc"/>
-  <text x="130" y="643" class="small">LLM reasoning is isolated inside the orchestrator boundary.</text>
+  <text x="130" y="643" class="small">Planner retries receive the complete failed-attempt record.</text>
   <circle cx="111" cy="664" r="7" fill="#38bdf8"/>
-  <text x="130" y="669" class="small">Retrieval and extraction tools are deterministic.</text>
+  <text x="130" y="669" class="small">Retrieval, retry control, ranking, and extraction are deterministic.</text>
   <circle cx="111" cy="690" r="7" fill="#34d399"/>
-  <text x="130" y="695" class="small">Grounding checks are separate from the language model.</text>
+  <text x="130" y="695" class="small">A guard rejects unchanged plans after failed retrieval.</text>
 </svg>

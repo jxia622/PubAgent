@@ -16,7 +16,49 @@ It is not a persistent local RAG system and does not build a vector database. It
 
 ![PubAgent system architecture](docs/pubagent_architecture.svg)
 
-PubAgent is an agentic retrieval loop with one LLM boundary: the orchestrator plans the PubMed search strategy and decides whether the retrieved evidence is sufficient. Everything after that is deterministic tool use: PubMed search, source-text fetching, quote extraction, and exact-match quote verification.
+PubAgent uses a feedback-driven retrieval loop. The planner creates an initial search strategy, deterministic source clients execute it, and the observer returns a structured diagnosis containing retrieval counts, failure modes, missing evidence, and recommended query/source changes. If the evidence is insufficient, the next planner call receives the full attempt history and must produce a changed plan; an unchanged failed plan is rejected by a deterministic guard.
+
+```text
+START -> PLAN -> RETRIEVE -> NORMALIZE -> OBSERVE -> DECIDE
+           ^                                      |
+           |------------ replan ------------------|
+                                                  |
+                                                finish
+                                                  |
+                                                  v
+END <- FINALIZE <- VERIFY <- SYNTHESIZE <- SELECT EVIDENCE <- RANK
+```
+
+Planning and diagnosis can use an optional LLM, with deterministic adaptive fallbacks when no model is configured. API retrieval, caching, filtering, deduplication, retry control, article ranking, quote extraction, and the non-repeat guard are deterministic. Summary synthesis and semantic verification can also use the configured LLM, but remain constrained to retrieved evidence and have deterministic fallbacks.
+
+The workflow is implemented as a compiled typed state graph, not as a sequential loop inside `ResearchAgent.run()`. Every node receives and returns `ResearchState`. The graph validates its topology during construction, routes `decide -> plan` when more evidence is needed, and has a maximum execution-step guard for cyclic workflows.
+
+Current node contracts:
+
+| Node | Primary state output |
+| --- | --- |
+| `plan` | `plan`, incremented `iteration` |
+| `retrieve` | `new_articles`, raw retrieval count |
+| `normalize` | filtered/deduplicated `articles`, cumulative retrieval statistics |
+| `observe` | `observation`, appended `attempts` history |
+| `decide` | `decision` route: `replan` or `finish` |
+| `rank` | `ranked_articles`, `synthesis_articles` |
+| `select_evidence` | `evidence_quotes` |
+| `synthesize` | `summary` |
+| `verify` | `verification` |
+| `finalize` | final `answer` |
+
+The graph can be inspected with `agent.graph.topology()`. A node can be replaced without changing the workflow:
+
+```python
+agent = ResearchAgent(
+    node_overrides={
+        "rank": llm_rank_node,
+    }
+)
+```
+
+The replacement must accept a `ResearchState` and return the updated state. This is the extension point for replacing deterministic ranking, evidence selection, or other stages with model-backed implementations later.
 
 The key idea is grounding. PubAgent does not answer from memory or from a private vector database. It returns a provenance trace with ranked quotes, source metadata, and verification status so users can see where each piece of evidence came from.
 
